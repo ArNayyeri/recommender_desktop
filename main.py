@@ -80,18 +80,18 @@ class LLMClient:
 		self.is_configured = False
 		self.chat_history: List[Dict[str, str]] = []
 
-	def configure(self, service: str, token: str):
+	def configure(self, service: str, token: str, ollama_url: str = None):
 		self.service = service
 		self.api_key = token.strip() if token else None
 
 		# Base URLs similar to recorder_server
-		ollama_url = "http://localhost:11434/v1"
+		default_ollama_url = "http://localhost:11434/v1"
 		openrouter_url = "https://openrouter.ai/api/v1"
 		cerebras_url = "https://api.cerebras.ai/v1"
 
 		if service == "local":
-			self.base_url = ollama_url
-			self.model_name = "llama3.1"
+			self.base_url = ollama_url or default_ollama_url  # Use custom or default
+			self.model_name = "gemma4:e4b"
 			self.api_key = self.api_key or "ollama"  # dummy
 		elif service == "openrouter":
 			self.base_url = openrouter_url
@@ -393,6 +393,7 @@ class MainWindow(QMainWindow):
 
 	    # UI
 		self._init_ui()
+		self._apply_dark_theme()  # Start with dark theme, or use _apply_light_theme() for lightZ
 	
 
 	# ------------------------- UI setup -------------------------
@@ -404,23 +405,43 @@ class MainWindow(QMainWindow):
 
 		# Config group
 		cfg = QGroupBox("تنظیمات LLM")
-		cfg_layout = QHBoxLayout()
+		cfg_layout = QVBoxLayout()
 		cfg.setLayout(cfg_layout)
 
+		# Top row: service, token, configure button
+		top_row = QHBoxLayout()
 		self.service_combo = QComboBox()
 		self.service_combo.addItems(["local", "openrouter", "cerebras"])
+		self.service_combo.currentTextChanged.connect(self._on_service_changed)
 		self.token_edit = QLineEdit()
 		self.token_edit.setPlaceholderText("API Token")
 		self.configure_btn = QPushButton("پیکربندی")
 		self.configure_btn.clicked.connect(self.on_configure)
 		self.status_lbl = QLabel("وضعیت: پیکربندی نشده")
+		self.theme_btn = QPushButton("☀️ روشن")  # Light mode button
+		self.theme_btn.clicked.connect(self._toggle_theme)
 
-		cfg_layout.addWidget(QLabel("سرویس:"))
-		cfg_layout.addWidget(self.service_combo)
-		cfg_layout.addWidget(QLabel("توکن:"))
-		cfg_layout.addWidget(self.token_edit)
-		cfg_layout.addWidget(self.configure_btn)
-		cfg_layout.addWidget(self.status_lbl)
+		top_row.addWidget(QLabel("سرویس:"))
+		top_row.addWidget(self.service_combo)
+		top_row.addWidget(QLabel("توکن:"))
+		top_row.addWidget(self.token_edit)
+		top_row.addWidget(self.configure_btn)
+		top_row.addWidget(self.status_lbl)
+		top_row.addWidget(self.theme_btn)
+
+		# Bottom row: ollama address (hidden by default)
+		bottom_row = QHBoxLayout()
+		self.ollama_label = QLabel("آدرس Ollama (IP/hostname):")
+		self.ollama_address_edit = QLineEdit()
+		self.ollama_address_edit.setPlaceholderText("مثال: localhost یا 1.1.1.1")
+		self.ollama_address_edit.setText("localhost")  # Just the hostname
+		# Visible by default since "local" is the default service
+		bottom_row.addWidget(self.ollama_label)
+		bottom_row.addWidget(self.ollama_address_edit)
+		bottom_row.addStretch()
+
+		cfg_layout.addLayout(top_row)
+		cfg_layout.addLayout(bottom_row)
 
 		# Field group
 		fld = QGroupBox("اطلاعات فیلد")
@@ -518,7 +539,14 @@ class MainWindow(QMainWindow):
 	def on_configure(self):
 		service = self.service_combo.currentText()
 		token = self.token_edit.text().strip()
-		ok = self.llm.configure(service, token)
+        
+		# Construct full Ollama URL from hostname only
+		ollama_url = None
+		if service == "local":
+			hostname = self.ollama_address_edit.text().strip() or "localhost"
+			ollama_url = f"http://{hostname}:11434/v1"
+        
+		ok = self.llm.configure(service, token, ollama_url)
 		if ok:
 			self.status_lbl.setText("وضعیت: پیکربندی شد")
 			self.generate_btn.setEnabled(True)
@@ -729,6 +757,51 @@ class MainWindow(QMainWindow):
 	def _append_chat_reply(self, reply: str):
 		self.chat_view.append(f"مدل: {reply}")
 
+	def _on_service_changed(self, service: str):
+		"""Show/hide ollama address field based on service selection"""
+		is_local = service == "local"
+		self.ollama_address_edit.setVisible(is_local)
+		self.ollama_label.setVisible(is_local)
+
+	def _apply_light_theme(self):
+		"""Apply light theme"""
+		style = """
+			QMainWindow, QWidget, QGroupBox, QTabWidget { background-color: #ffffff; color: #000000; }
+			QLineEdit, QTextEdit, QListWidget { background-color: #f5f5f5; color: #000000; border: 1px solid #cccccc; }
+			QPushButton { background-color: #e0e0e0; color: #000000; border: 1px solid #999999; padding: 5px; }
+			QPushButton:hover { background-color: #d0d0d0; }
+			QLabel { color: #000000; }
+			QComboBox { background-color: #f5f5f5; color: #000000; border: 1px solid #cccccc; }
+			QCheckBox { color: #000000; }
+		"""
+		QApplication.instance().setStyle('Fusion')
+		self.setStyleSheet(style)
+		self.current_theme = "light"
+
+	def _apply_dark_theme(self):
+		"""Apply dark theme"""
+		style = """
+			QMainWindow, QWidget, QGroupBox, QTabWidget { background-color: #2b2b2b; color: #ffffff; }
+			QLineEdit, QTextEdit, QListWidget { background-color: #1e1e1e; color: #ffffff; border: 1px solid #555555; }
+			QPushButton { background-color: #404040; color: #ffffff; border: 1px solid #666666; padding: 5px; }
+			QPushButton:hover { background-color: #505050; }
+			QLabel { color: #ffffff; }
+			QComboBox { background-color: #1e1e1e; color: #ffffff; border: 1px solid #555555; }
+			QCheckBox { color: #ffffff; }
+			QScrollArea { background-color: #2b2b2b; }
+		"""
+		QApplication.instance().setStyle('Fusion')
+		self.setStyleSheet(style)
+		self.current_theme = "dark"
+
+	def _toggle_theme(self):
+		"""Toggle between light and dark theme"""
+		if hasattr(self, 'current_theme') and self.current_theme == "dark":
+			self._apply_light_theme()
+			self.theme_btn.setText("🌙 تاریک")
+		else:
+			self._apply_dark_theme()
+			self.theme_btn.setText("☀️ روشن")
 
 def main():
 	app = QApplication(sys.argv)
